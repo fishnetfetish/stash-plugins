@@ -96,13 +96,18 @@
                 m.primary_tag?.name === primaryTagName
             );
 
-            markerDivs.forEach((markerDiv, idx) => {
-                if (markerDiv.querySelector('.marker-clipper-btn')) return;
+            const assigned = new Set(
+                Array.from(document.querySelectorAll('[data-marker-id]'))
+                    .map(el => el.getAttribute('data-marker-id'))
+            );
+            const fresh = markersForTag.find(m => !assigned.has(m.id));
+            const target = markerDivs.find(d =>
+                !d.hasAttribute('data-marker-id') && !d.querySelector('.marker-clipper-btn')
+            );
+            if (fresh && target) target.setAttribute('data-marker-id', fresh.id);
 
-                // Assign data-marker-id for all markers (including those without end_seconds)
-                if (idx < markersForTag.length) {
-                    markerDiv.setAttribute('data-marker-id', markersForTag[idx].id);
-                }
+            markerDivs.forEach((markerDiv) => {
+                if (markerDiv.querySelector('.marker-clipper-btn')) return;
 
                 const dFlex = markerDiv.querySelector('.d-flex');
                 const loopBtn = dFlex ? dFlex.querySelector('button.btn-link') : null;
