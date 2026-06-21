@@ -40,8 +40,8 @@ If you don't see the clip_marker task running after clicking a ✂️ button, ch
 
 As noted by Stash Docs: https://docs.stashapp.cc/installation/windows/
 ```
-As a result of running as administrator Stash might fail to detect your Python installation in PATH, 
-so you need point it the correct way yourself after installation. 
+As a result of running as administrator Stash might fail to detect your Python installation in PATH,
+so you need point it the correct way yourself after installation.
 In Settings > System and under Applications Paths header set Python Executable Path.
 ```
 

@@ -4,19 +4,15 @@
   "use strict";
 
   let sceneMarkers = []; // Cache for marker data
+  let currentObserver = null;
+  let currentSceneId = null;
 
   // Load marker data for the current scene
   async function loadSceneMarkers() {
-    const sceneMatch = window.location.pathname.match(/\/scenes\/(\d+)/);
-    if (!sceneMatch) {
+    if (!currentSceneId) {
       return Promise.resolve([]);
     }
 
-    const sceneId = sceneMatch[1];
-
-    // StashService only exposes React hooks, not standalone fetchers.
-    // Use the underlying Apollo client via StashService.getClient() so our
-    // queries go through Stash's cache (no redundant network requests).
     const gql = PluginApi.libraries.Apollo.gql;
     try {
       const response = await PluginApi.utils.StashService.getClient().query({
@@ -36,7 +32,7 @@
             }
           }
         `,
-        variables: { id: sceneId },
+        variables: { id: currentSceneId },
       });
 
       const data = response?.data;
@@ -45,12 +41,10 @@
         return [];
       }
 
-      // Don't overwrite cached value on empty result.
       const markers = data.findScene.scene_markers;
       if (markers !== undefined && Array.isArray(markers)) {
         sceneMarkers = markers;
       }
-      console.log("Loaded", sceneMarkers.length, "markers for scene");
     } catch (error) {
       console.error("Error loading scene markers:", error);
       return [];
@@ -58,31 +52,8 @@
     return sceneMarkers;
   }
 
-  // Check if we're on a scene page with markers visible
-  function isMarkersVisible() {
-    const isScenePage =
-      window.location.pathname.includes("/scenes/") &&
-      !window.location.pathname.endsWith("/scenes");
-    const hasMarkersTab =
-      document.querySelector(
-        '[data-cy="scene-markers-tab"], .markers-tab, .scene-markers',
-      ) !== null;
-    const isMarkersActive =
-      document
-        .querySelector(".nav-tabs .active, .tab-content .active")
-        ?.textContent?.includes("Markers") ||
-      document.querySelector(".markers-section, .scene-markers") !== null;
-
-    return isScenePage && (hasMarkersTab || isMarkersActive);
-  }
-
-  // Add clip buttons to all markers (with or without end time)
+  // DOM-based button injection
   async function addClipButtons() {
-    if (!isMarkersVisible()) {
-      return;
-    }
-
-    // Reload markers if new ones may have been created
     const hasUnidentified =
       document.querySelectorAll("[data-marker-id]").length <
       document.querySelectorAll(".primary-card .d-flex").length;
@@ -90,7 +61,9 @@
       await loadSceneMarkers();
     }
 
-    const cards = document.querySelectorAll(".primary-card, .card");
+    const panel = document.querySelector(".primary-tag.row") || document;
+    const cards = panel.querySelectorAll(".primary-card");
+    console.log("[markerClipper] found", cards.length, "cards");
     cards.forEach((card) => {
       const header = card.querySelector("h3");
       if (!header) return;
@@ -134,7 +107,7 @@
 
         clipButton.addEventListener("click", function (e) {
           e.preventDefault();
-          clipMarker(loopBtn || clipButton); // pass any button in the row for context
+          clipMarker(loopBtn || clipButton);
         });
 
         const optionsButton = document.createElement("button");
@@ -377,12 +350,9 @@
 
   // Extract marker information from container
   function getMarkerInfo(loopButton) {
-    // Get scene ID from URL
-    const sceneMatch = window.location.pathname.match(/\/scenes\/(\d+)/);
-    if (!sceneMatch) {
+    if (!currentSceneId) {
       return null;
     }
-    const sceneId = sceneMatch[1];
 
     // Find the marker div that contains this loop button
     // The marker div has the data-marker-id attribute we added
@@ -392,10 +362,10 @@
       const markerId = markerDiv.getAttribute("data-marker-id");
       if (markerId) {
         console.log("Found marker ID from data attribute:", markerId);
-        return {
-          scene_id: sceneId,
-          marker_id: markerId,
-        };
+          return {
+            scene_id: currentSceneId,
+            marker_id: markerId,
+          };
       }
     }
 
@@ -432,7 +402,7 @@
           buttonIndex,
         );
         return {
-          scene_id: sceneId,
+          scene_id: currentSceneId,
           marker_id: marker.id,
         };
       }
@@ -474,52 +444,50 @@
       });
   }
 
-  // Initialize when DOM is ready
+
+
+  function createMarkerObserver() {
+    if (currentObserver) currentObserver.disconnect();
+    const panel = document.querySelector(".primary-tag.row");
+    if (!panel) {
+      requestAnimationFrame(createMarkerObserver);
+      return;
+    }
+    const obs = new MutationObserver(() => addClipButtons());
+    obs.observe(panel, { childList: true, subtree: true });
+    currentObserver = obs;
+    addClipButtons(); // first run
+  }
+
+  // Initialise the plugin once the DOM is ready
   async function init() {
-    // Load marker data for the current scene
-    await loadSceneMarkers();
+    console.log("[markerClipper] init starting");
+    // Stash version check — PluginApi must be present for navigation/events.
+    if (typeof window.PluginApi === "undefined") {
+      console.warn(
+        "markerClipper: Stash version too old, no PluginApi available.",
+      );
+      return;
+    }
 
-    // Add buttons to existing markers
-    addClipButtons();
-
-    // Watch for dynamic content changes
-    const observer = new MutationObserver(function (mutations) {
-      mutations.forEach(function (mutation) {
-        if (mutation.type === "childList") {
-          addClipButtons();
-        }
-      });
-    });
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
-
-    // Handle SPA navigation (popstate + history API)
-    let currentPath = window.location.pathname;
-    function handleNavigation() {
-      if (window.location.pathname !== currentPath) {
-        currentPath = window.location.pathname;
-        if (window.location.pathname.includes("/scenes/")) {
-          loadSceneMarkers().then(() => addClipButtons());
-        }
+    async function handleSceneLocation() {
+      const match = window.location.pathname.match(/\/scenes\/(\d+)/);
+      const sceneId = match ? match[1] : null;
+      if (sceneId) {
+        currentSceneId = sceneId;
+        await loadSceneMarkers();
+        createMarkerObserver();
+      } else if (currentObserver) {
+        currentObserver.disconnect();
+        currentObserver = null;
       }
     }
 
-    window.addEventListener("popstate", handleNavigation);
+    // --- Navigation -----------------------------------------------------------
+    PluginApi.Event.addEventListener("stash:location", handleSceneLocation);
 
-    const origPush = history.pushState;
-    history.pushState = function (...args) {
-      origPush.apply(this, args);
-      handleNavigation();
-    };
-
-    const origReplace = history.replaceState;
-    history.replaceState = function (...args) {
-      origReplace.apply(this, args);
-      handleNavigation();
-    };
+    // --- Initial render -------------------------------------------------------
+    handleSceneLocation();
   }
 
   // Initialize on page load
