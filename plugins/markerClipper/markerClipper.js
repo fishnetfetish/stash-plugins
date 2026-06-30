@@ -60,11 +60,12 @@
     function isMarkersVisible() {
         const isScenePage = window.location.pathname.includes('/scenes/') &&
                           !window.location.pathname.endsWith('/scenes');
+        if (!isScenePage) return false;
         const hasMarkersTab = document.querySelector('[data-cy="scene-markers-tab"], .markers-tab, .scene-markers') !== null;
         const isMarkersActive = document.querySelector('.nav-tabs .active, .tab-content .active')?.textContent?.includes('Markers') ||
                                document.querySelector('.markers-section, .scene-markers') !== null;
 
-        return isScenePage && (hasMarkersTab || isMarkersActive);
+        return hasMarkersTab || isMarkersActive;
     }
 
     // Add clip buttons to all markers (with or without end time)
@@ -80,6 +81,7 @@
         }
 
         const cards = document.querySelectorAll('.primary-card, .card');
+        if (cards.length === 0) return;
         cards.forEach(card => {
             const header = card.querySelector('h3');
             if (!header) return;
@@ -430,52 +432,78 @@
         });
     }
 
-    // Initialize when DOM is ready
-    async function init() {
-        // Load marker data for the current scene
-        await loadSceneMarkers();
+    let currentPath = window.location.pathname;
+    let stashNavListener = null;
+    let observer = null;
+    let debounceTimer = null;
 
-        // Add buttons to existing markers
-        addClipButtons();
-
-        // Watch for dynamic content changes
-        const observer = new MutationObserver(function(mutations) {
-            mutations.forEach(function(mutation) {
-                if (mutation.type === 'childList') {
-                    addClipButtons();
-                }
-            });
+    function setupObserver() {
+        if (observer) observer.disconnect();
+        observer = new MutationObserver(function(mutations) {
+            if (!window.location.pathname.includes('/scenes/')) return;
+            if (debounceTimer) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                mutations.forEach(function(mutation) {
+                    if (mutation.type === 'childList' && isMarkersVisible()) {
+                        addClipButtons();
+                    }
+                });
+            }, 80);
         });
-
         observer.observe(document.body, {
             childList: true,
-            subtree: true
+            subtree: true,
+            attributes: false,
+            characterData: false
         });
+    }
+    function teardownObserver() {
+        if (observer) { observer.disconnect(); observer = null; }
+        if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+    }
 
-        // Handle SPA navigation (popstate + history API)
-        let currentPath = window.location.pathname;
-        function handleNavigation() {
-            if (window.location.pathname !== currentPath) {
-                currentPath = window.location.pathname;
-                if (window.location.pathname.includes('/scenes/')) {
-                    loadSceneMarkers().then(() => addClipButtons());
-                }
-            }
+    function handleRouteChange() {
+        if (window.location.pathname === currentPath) return;
+        currentPath = window.location.pathname;
+        if (window.location.pathname.includes('/scenes/')) {
+            loadSceneMarkers().then(() => addClipButtons());
+            setupObserver();
+        } else {
+            teardownObserver();
+        }
+    }
+
+    // Initialize when DOM is ready
+    async function init() {
+        if (window.location.pathname.includes('/scenes/')) {
+            await loadSceneMarkers();
+            addClipButtons();
+            setupObserver();
         }
 
-        window.addEventListener('popstate', handleNavigation);
-
-        const origPush = history.pushState;
-        history.pushState = function(...args) {
-            origPush.apply(this, args);
-            handleNavigation();
-        };
-
-        const origReplace = history.replaceState;
-        history.replaceState = function(...args) {
-            origReplace.apply(this, args);
-            handleNavigation();
-        };
+        // Prefer PluginApi stash:location event if available
+        if (window.PluginApi && window.PluginApi.Event) {
+            stashNavListener = (e) => {
+                const newPath = e.detail?.data?.location?.pathname || '';
+                if (newPath.includes('/scenes/')) {
+                    if (currentPath !== newPath) {
+                        currentPath = newPath;
+                        loadSceneMarkers().then(() => addClipButtons());
+                        setupObserver();
+                    }
+                } else {
+                    teardownObserver();
+                }
+            };
+            window.PluginApi.Event.addEventListener('stash:location', stashNavListener);
+        } else {
+            // Fallback: popstate + history patching
+            window.addEventListener('popstate', handleRouteChange);
+            const origPush = history.pushState;
+            history.pushState = function(...args) { origPush.apply(this, args); handleRouteChange(); };
+            const origReplace = history.replaceState;
+            history.replaceState = function(...args) { origReplace.apply(this, args); handleRouteChange(); };
+        }
     }
 
     // Initialize on page load
