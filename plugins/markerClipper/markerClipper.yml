@@ -1,6 +1,6 @@
 name: markerClipper
 description: Plugin for extracting video clips from markers using ffmpeg
-version: 1.1.4
+version: 1.1.5
 url: https://github.com/fishnetfetish/stash-plugins/blob/main/plugins/markerClipper
 ui:
   javascript:
@@ -60,6 +60,10 @@ settings:
     displayName: FFprobe Path Override
     description: Optional full path to ffprobe binary (falls back to Stash config if empty)
     type: STRING
+  defaultDuration:
+    displayName: Default Duration (seconds)
+    description: Default clip duration in seconds when marker has no end time - default is 10
+    type: NUMBER
 exec:
   - python
   - "{pluginDir}/markerClipper.py"
