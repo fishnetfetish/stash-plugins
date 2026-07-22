@@ -62,7 +62,7 @@ settings:
     type: STRING
   defaultDuration:
     displayName: Default Duration (seconds)
-    description: Default clip duration in seconds when marker has no end time - default is 10
+    description: Default clip duration in seconds when marker has no end time - setting to 0 will use default of 10
     type: NUMBER
 exec:
   - python

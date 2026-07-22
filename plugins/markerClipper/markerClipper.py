@@ -291,14 +291,27 @@ def submit_clip_task():
         }
 
         # Merge plugin settings with defaults (only known keys)
-        settings = {**default_settings, **{k: v for k, v in plugin_config.items() if k in default_settings}}
+        # Treat 0 as "not provided" for defaultDuration so it falls back to default
+        merged = {}
+        for k, v in plugin_config.items():
+            if k in default_settings:
+                if k == "defaultDuration" and v == 0:
+                    merged[k] = default_settings[k]
+                else:
+                    merged[k] = v
+        settings = {**default_settings, **merged}
 
         # Support per-clip override from modal (override_json in initial call)
         override_json = args.get("override_json")
         if override_json:
             try:
                 overrides = json.loads(override_json)
-                settings.update({k: v for k, v in overrides.items() if k in default_settings})
+                for k, v in overrides.items():
+                    if k in default_settings:
+                        if k == "defaultDuration" and v == 0:
+                            settings[k] = default_settings[k]
+                        else:
+                            settings[k] = v
             except Exception:
                 pass
 
