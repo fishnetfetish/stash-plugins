@@ -102,11 +102,16 @@
                 Array.from(document.querySelectorAll('[data-marker-id]'))
                     .map(el => el.getAttribute('data-marker-id'))
             );
-            const fresh = markersForTag.find(m => !assigned.has(m.id));
-            const target = markerDivs.find(d =>
+            const targets = markerDivs.filter(d =>
                 !d.hasAttribute('data-marker-id') && !d.querySelector('.marker-clipper-btn')
             );
-            if (fresh && target) target.setAttribute('data-marker-id', fresh.id);
+            targets.forEach((target, idx) => {
+                const fresh = markersForTag.find(m => !assigned.has(m.id));
+                if (fresh) {
+                    target.setAttribute('data-marker-id', fresh.id);
+                    assigned.add(fresh.id);
+                }
+            });
 
             markerDivs.forEach((markerDiv) => {
                 if (markerDiv.querySelector('.marker-clipper-btn')) return;
