@@ -50,6 +50,21 @@ def get_source_bitrate(video_path, ffprobe_path):
             return None
     return None
 
+def get_source_framerate(video_path, ffprobe_path):
+    """Return video_path's framerate (float) via ffprobe, or None on error."""
+    cmd = [ffprobe_path, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=noprint_wrappers=1:nokey=1", video_path]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode == 0:
+        try:
+            rate = result.stdout.strip()
+            if "/" in rate:
+                num, den = map(float, rate.split("/"))
+                return num / den if den else None
+            return float(rate)
+        except Exception:
+            return None
+    return None
+
 def format_timestamp(seconds):
     """Convert seconds to HH:MM:SS format for ffmpeg"""
     hours = int(seconds // 3600)
@@ -183,6 +198,7 @@ def clip_marker(scene_id, marker, settings, ffmpeg_path, ffprobe_path, stash):
                 if any(hw in vcodec.lower() for hw in ("nvenc", "amf", "qsv")):
                     cmd.extend(["-rc", "vbr"])
                 cmd.extend(["-pix_fmt", "yuv420p"])
+            cmd.extend(["-progress", "pipe:1"])
 
             resolution = settings.get("resolution") or "original"
             if resolution != "original":
@@ -205,16 +221,35 @@ def clip_marker(scene_id, marker, settings, ffmpeg_path, ffprobe_path, stash):
         cmd.insert(1, "-y")
         try:
             encode_start = time.time()
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+            if not settings.get("keyframeCutMode"):
+                fps = get_source_framerate(video_path, ffprobe_path) or 0
+                total_frames = int(fps * duration) if fps and duration > 0 else 0
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                current_frame = 0
+                for line in proc.stdout:
+                    line = line.strip()
+                    if line.startswith("frame="):
+                        try:
+                            current_frame = int(line.split("=", 1)[1].strip().split()[0])
+                        except Exception:
+                            pass
+                        if total_frames > 0:
+                            pct = min(max(current_frame / total_frames, 0.0), 1.0)
+                            log.progress(pct)
+                proc.wait(timeout=1800)
+                result = type("obj", (object,), {"returncode": proc.returncode, "stderr": "", "stdout": ""})()
+            else:
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
             elapsed = time.time() - encode_start
-            stderr = result.stderr or result.stdout
-            if result.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+            rc = getattr(result, "returncode", proc.returncode if "proc" in locals() else -1)
+            stderr = getattr(result, "stderr", "") or getattr(result, "stdout", "")
+            if rc == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
                 mins, secs = divmod(int(elapsed), 60)
                 took = f"{mins}m{secs}s" if mins else f"{secs}s"
                 log.info(f"Successfully created clip (took {took}): {output_path}")
                 return True
             else:
-                log.error(f"ffmpeg failed (code {result.returncode}): {stderr}")
+                log.error(f"ffmpeg failed (code {rc}): {stderr}")
                 if os.path.exists(output_path):
                     os.remove(output_path)
                 return False
@@ -363,7 +398,6 @@ def clip_marker_task():
             return
 
         log.info(f"Processing clip task for marker {marker_id} in scene {scene_id}")
-        log.progress(10)
 
         # Get ffmpeg/ffprobe paths
         ffmpeg_path, ffprobe_path = get_paths(stash, settings)
@@ -374,12 +408,9 @@ def clip_marker_task():
             log.error(f"ffprobe not found at: {ffprobe_path}")
             return
 
-        log.progress(20)
-
         # Clip the marker
         success = clip_marker(scene_id, marker, settings, ffmpeg_path, ffprobe_path, stash)
         if success:
-            log.progress(100)
             log.debug("Marker clipping completed successfully")
         else:
             log.error("Marker clipping failed")
